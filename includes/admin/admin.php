@@ -95,7 +95,8 @@ class RLCC_Admin {
 			return null;
 		}
 		if ( '_port' === substr( $name, -5 ) ) {
-			return min( 65535, absint( $value ) );
+			// Blank, zero or text means "keep the current port".
+			return is_numeric( $value ) && $value >= 1 ? min( 65535, (int) $value ) : null;
 		}
 		return preg_replace( '/[^A-Za-z0-9._:\/\[\]-]/', '', sanitize_text_field( (string) $value ) );
 	}
@@ -144,6 +145,15 @@ class RLCC_Admin {
 	}
 
 	public function rest_save_settings( $request ) {
+		// Refuse before saving anything, so a subsite admin never gets a false "saved".
+		if ( ! $this->can_manage_server() ) {
+			foreach ( [ 'object_cache_enabled', 'object_cache_backend', 'object_cache_redis_host', 'object_cache_redis_port', 'object_cache_memcached_host', 'object_cache_memcached_port', 'early_cache_enabled' ] as $name ) {
+				if ( null !== $request->get_param( $name ) ) {
+					return new WP_Error( 'rlcc_forbidden', 'Only a network administrator can change server cache settings.', [ 'status' => 403 ] );
+				}
+			}
+		}
+
 		$interval_minutes = (int) $request->get_param( 'interval_minutes' );
 		$toast_enabled     = rest_sanitize_boolean( $request->get_param( 'toast_enabled' ) );
 		$cache_public      = null !== $request->get_param( 'cache_public' ) ? rest_sanitize_boolean( $request->get_param( 'cache_public' ) ) : null;

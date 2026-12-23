@@ -4,7 +4,7 @@
  * Plugin Name: CacheNova
  * Plugin URI:  https://wordpress.org/plugins/cachenova/
  * Description: Auto clear cache on a schedule or on save. Clear browser, page and object cache, plus database optimization. Works with Divi, Elementor, WooCommerce.
- * Version: 1.2.0
+ * Version: 1.2.1
  * Requires at least: 7.0
  * Requires PHP:      8.0
  * Author:            shaounchandrashill
@@ -17,7 +17,7 @@
 
 if ( ! defined( 'ABSPATH' ) ) exit;
 
-define( 'RLCC_PLUGIN_VERSION', '1.2.0' );
+define( 'RLCC_PLUGIN_VERSION', '1.2.1' );
 define( 'RLCC_TESTED_UP_TO', '7.2' );
 
 define( 'RLCC_PLUGIN_FILE', __FILE__ );
@@ -756,7 +756,8 @@ class RLCC_Cache_Cleaner {
 		}
 
 		// Never store or serve password-protected posts.
-		if ( is_singular() && ! empty( get_post()->post_password ) ) {
+		$queried = is_singular() ? get_queried_object() : null;
+		if ( $queried instanceof WP_Post && ! empty( $queried->post_password ) ) {
 			return;
 		}
 		$host = isset( $_SERVER['HTTP_HOST'] ) ? strtolower( sanitize_text_field( wp_unslash( $_SERVER['HTTP_HOST'] ) ) ) : '';

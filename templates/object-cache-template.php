@@ -315,9 +315,13 @@ if ( ! class_exists( 'RLCC_OC_Backend_File' ) ) {
 				@mkdir( $this->dir, 0755, true );
 			}
 			// Block web access: deny rule for Apache, exit guard in the file itself for every other server.
-			if ( is_dir( $this->dir ) && ! is_file( $this->dir . '/.htaccess' ) ) {
-				@file_put_contents( $this->dir . '/.htaccess', "Require all denied\n" ); // phpcs:ignore
-				@file_put_contents( $this->dir . '/index.php', "<?php\n// Silence is golden.\n" ); // phpcs:ignore
+			if ( is_dir( $this->dir ) ) {
+				if ( ! is_file( $this->dir . '/.htaccess' ) ) {
+					@file_put_contents( $this->dir . '/.htaccess', "Require all denied\n" ); // phpcs:ignore
+				}
+				if ( ! is_file( $this->dir . '/index.php' ) ) {
+					@file_put_contents( $this->dir . '/index.php', "<?php\n// Silence is golden.\n" ); // phpcs:ignore
+				}
 			}
 		}
 

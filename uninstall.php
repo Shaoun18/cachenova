@@ -106,6 +106,7 @@ $rlcc_options = [
 	'rlcc_last_db_optimize',
 	'rlcc_installed_version',
 	'rlcc_divi_purge_lock',
+	'rlcc_wp_version_check',
 ];
 foreach ( $rlcc_options as $rlcc_option ) {
 	delete_option( $rlcc_option );
@@ -139,6 +140,7 @@ if ( function_exists( 'rlcc_uninstall_rrmdir' ) === false ) {
 
 $rlcc_cache_dir = trailingslashit( WP_CONTENT_DIR ) . 'cache/cachenova';
 rlcc_uninstall_rrmdir( $rlcc_cache_dir );
+rlcc_uninstall_rrmdir( trailingslashit( WP_CONTENT_DIR ) . 'cache/rlcc-object-cache' );
 
 if ( is_multisite() ) {
 	$rlcc_site_ids = get_sites( [ 'fields' => 'ids' ] );
@@ -159,6 +161,4 @@ if ( function_exists( 'opcache_reset' ) ) {
 	opcache_reset();
 }
 
-global $wpdb;
-$wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '\_transient\_%'" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-$wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '\_transient\_timeout\_%'" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+delete_expired_transients( true );

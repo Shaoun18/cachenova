@@ -80,7 +80,10 @@ if ( ! empty( $_COOKIE ) ) {
 	}
 }
 
-$rlcc_ec_key  = md5( $rlcc_ec_uri );
+// Must match the key built by the plugin: scheme | host | URI.
+$rlcc_ec_https = ( ! empty( $_SERVER['HTTPS'] ) && 'off' !== strtolower( $_SERVER['HTTPS'] ) ) || ( isset( $_SERVER['SERVER_PORT'] ) && '443' === (string) $_SERVER['SERVER_PORT'] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+$rlcc_ec_host  = isset( $_SERVER['HTTP_HOST'] ) ? strtolower( trim( $_SERVER['HTTP_HOST'] ) ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+$rlcc_ec_key   = md5( ( $rlcc_ec_https ? 'https' : 'http' ) . '|' . $rlcc_ec_host . '|' . $rlcc_ec_uri );
 $rlcc_ec_file = rtrim( RLCC_EARLY_CACHE_DIR, '/' ) . '/' . $rlcc_ec_key . '.html';
 
 if ( ! is_file( $rlcc_ec_file ) ) {

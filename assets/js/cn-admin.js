@@ -940,7 +940,7 @@
             className: "rlcc-hero-title-block"
         }, h("h2", {
             className: "rlcc-hero-title"
-        }, h("span", {className:"rlcc-brand-mark", "aria-hidden":"true"}, "✦"), "CacheNova", h("span", {className:"rlcc-version"}, "v1.1.0")), h("div", {
+        }, h("span", {className:"rlcc-brand-mark", "aria-hidden":"true"}, "✦"), "CacheNova", h("span", {className:"rlcc-version"}, "v" + (window.RLCC_DATA.version || ""))), h("div", {
             className: "rlcc-status-pill"
         }, h("span", {
             className: "rlcc-status-dot"

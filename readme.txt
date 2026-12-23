@@ -2,9 +2,9 @@
 Contributors: shaounchandrashill
 Tags: clear cache, auto clear cache, browser cache, cache, performance
 Requires at least: 7.0
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 8.0
-Stable tag: 1.1.0
+Stable tag: 1.2.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -113,12 +113,34 @@ With it ON, deleting the plugin (not just deactivating) removes its settings, re
 
 It lets WordPress reuse database results across page loads using Redis, Memcached or APCu, or a file-based fallback. It is OFF by default and runs a connection test before installing anything. It never overwrites a different object-cache.php that is already there, and deactivating the plugin removes its drop-in again.
 
+= Does CacheNova help SEO? =
+
+Caching can reduce server response time, and page speed is one of many signals search engines use. No cache plugin can guarantee a ranking. CacheNova does not add or change titles, meta tags, sitemaps or robots rules, so it works alongside your SEO plugin.
+
+== External services ==
+
+CacheNova asks the official WordPress.org version API (https://api.wordpress.org/core/version-check/1.7/) for the latest stable WordPress version, so it can tell you when a newer one exists. The request is made only when an administrator opens the CacheNova settings page, at most once every 24 hours. No personal data or site content is sent; as with any web request, WordPress.org sees your server's IP address. [Privacy policy](https://wordpress.org/about/privacy/).
+
 == Screenshots ==
 
 1. CacheNova Settings Access — Find the CacheNova settings page under the WordPress Settings menu to configure cache management and optimization features.
 2. CacheNova Dashboard — Manage automatic cache clearing, toast notifications, public/private/object/browser cache types, cache reports, database optimization, persistent object cache, early-bypass page cache, and uninstall data settings from a modern dashboard.
 
 == Changelog ==
+
+= 1.2.0 =
+* Security: Password-protected posts and visitor-specific pages are no longer written to the public page cache.
+* Security: The file-based object cache can no longer be downloaded from the web.
+* Security: Private cache file names can no longer be guessed.
+* Security: The local SSL exception no longer trusts the request Host header.
+* Security: Server-level options now require a network administrator on multisite.
+* Fixed: Saving content no longer deletes other plugins' active transients.
+* Fixed: The scheduled clear no longer turns expired transients into permanent ones.
+* Fixed: Page cache is now kept separate per domain and protocol.
+* Performance: One clear per save instead of several; autosaves and revisions are ignored; minified admin files.
+* Added: WordPress version check on the settings page.
+* Added: Module foundation for the optional Headless integration (off by default).
+* Tested with WordPress 7.2.
 
 = 1.1.0 =
 * Added: Database Optimization with scheduled and manual cleanup.
@@ -131,3 +153,9 @@ It lets WordPress reuse database results across page loads using Redis, Memcache
 
 = 1.0.0 =
 * Initial release.
+
+
+== Upgrade Notice ==
+
+= 1.2.0 =
+Important security fixes for the page cache and file object cache. Update now.

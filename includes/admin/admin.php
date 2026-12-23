@@ -83,6 +83,23 @@ class RLCC_Admin {
 		return current_user_can( 'manage_options' );
 	}
 
+	/** Drop-ins and wp-config.php affect the whole server, so multisite requires a network admin. */
+	private function can_manage_server() {
+		return ! is_multisite() || current_user_can( 'manage_network_options' );
+	}
+
+	/** Allow only values that can appear in a backend name, host, socket path or port. */
+	private function clean_param( $request, $name ) {
+		$value = $request->get_param( $name );
+		if ( null === $value || ! is_scalar( $value ) ) {
+			return null;
+		}
+		if ( '_port' === substr( $name, -5 ) ) {
+			return min( 65535, absint( $value ) );
+		}
+		return preg_replace( '/[^A-Za-z0-9._:\/\[\]-]/', '', sanitize_text_field( (string) $value ) );
+	}
+
 	public function rest_get_settings( $request ) {
 		$settings                           = $this->plugin->get_settings();
 		$settings['next_run_timestamp']     = wp_next_scheduled( RLCC_Cache_Cleaner::CRON_HOOK );
@@ -128,12 +145,12 @@ class RLCC_Admin {
 
 	public function rest_save_settings( $request ) {
 		$interval_minutes = (int) $request->get_param( 'interval_minutes' );
-		$toast_enabled     = (bool) $request->get_param( 'toast_enabled' );
-		$cache_public      = null !== $request->get_param( 'cache_public' ) ? (bool) $request->get_param( 'cache_public' ) : null;
-		$cache_private     = null !== $request->get_param( 'cache_private' ) ? (bool) $request->get_param( 'cache_private' ) : null;
-		$cache_object      = null !== $request->get_param( 'cache_object' ) ? (bool) $request->get_param( 'cache_object' ) : null;
-		$cache_browser     = null !== $request->get_param( 'cache_browser' ) ? (bool) $request->get_param( 'cache_browser' ) : null;
-		$delete_data_on_uninstall = null !== $request->get_param( 'delete_data_on_uninstall' ) ? (bool) $request->get_param( 'delete_data_on_uninstall' ) : null;
+		$toast_enabled     = rest_sanitize_boolean( $request->get_param( 'toast_enabled' ) );
+		$cache_public      = null !== $request->get_param( 'cache_public' ) ? rest_sanitize_boolean( $request->get_param( 'cache_public' ) ) : null;
+		$cache_private     = null !== $request->get_param( 'cache_private' ) ? rest_sanitize_boolean( $request->get_param( 'cache_private' ) ) : null;
+		$cache_object      = null !== $request->get_param( 'cache_object' ) ? rest_sanitize_boolean( $request->get_param( 'cache_object' ) ) : null;
+		$cache_browser     = null !== $request->get_param( 'cache_browser' ) ? rest_sanitize_boolean( $request->get_param( 'cache_browser' ) ) : null;
+		$delete_data_on_uninstall = null !== $request->get_param( 'delete_data_on_uninstall' ) ? rest_sanitize_boolean( $request->get_param( 'delete_data_on_uninstall' ) ) : null;
 
 		$db_schedule = null !== $request->get_param( 'db_schedule' ) ? sanitize_key( (string) $request->get_param( 'db_schedule' ) ) : null;
 
@@ -148,14 +165,14 @@ class RLCC_Admin {
 			|| null !== $request->get_param( 'object_cache_memcached_host' )
 			|| null !== $request->get_param( 'object_cache_memcached_port' );
 
-		if ( $oc_touched ) {
+		if ( $oc_touched && $this->can_manage_server() ) {
 			$oc_result = $this->plugin->drop_in->apply_object_cache_settings(
-				null !== $oc_enabled ? (bool) $oc_enabled : null,
-				$request->get_param( 'object_cache_backend' ),
-				$request->get_param( 'object_cache_redis_host' ),
-				$request->get_param( 'object_cache_redis_port' ),
-				$request->get_param( 'object_cache_memcached_host' ),
-				$request->get_param( 'object_cache_memcached_port' )
+				null !== $oc_enabled ? rest_sanitize_boolean( $oc_enabled ) : null,
+				$this->clean_param( $request, 'object_cache_backend' ),
+				$this->clean_param( $request, 'object_cache_redis_host' ),
+				$this->clean_param( $request, 'object_cache_redis_port' ),
+				$this->clean_param( $request, 'object_cache_memcached_host' ),
+				$this->clean_param( $request, 'object_cache_memcached_port' )
 			);
 			$saved                       = array_merge( $saved, $this->plugin->get_settings() );
 			$saved['object_cache_result'] = $oc_result;
@@ -165,8 +182,8 @@ class RLCC_Admin {
 		$saved['next_run_timestamp'] = wp_next_scheduled( RLCC_Cache_Cleaner::CRON_HOOK );
 
 		$early_cache_enabled = $request->get_param( 'early_cache_enabled' );
-		if ( null !== $early_cache_enabled ) {
-			$ec_result = $this->plugin->drop_in->apply_early_cache_settings( (bool) $early_cache_enabled );
+		if ( null !== $early_cache_enabled && $this->can_manage_server() ) {
+			$ec_result = $this->plugin->drop_in->apply_early_cache_settings( rest_sanitize_boolean( $early_cache_enabled ) );
 			$saved     = array_merge( $saved, $this->plugin->get_settings() );
 			$saved['early_cache_result']          = $ec_result;
 			$saved['advanced_cache_dropin_active'] = $this->plugin->drop_in->is_our_advanced_cache_dropin_active();
@@ -177,12 +194,15 @@ class RLCC_Admin {
 	}
 
 	public function rest_test_object_cache( $request ) {
-		$backend    = $request->get_param( 'backend' );
-		$redis_host = $request->get_param( 'redis_host' );
-		$redis_port = $request->get_param( 'redis_port' );
-		$mc_host    = $request->get_param( 'memcached_host' );
-		$mc_port    = $request->get_param( 'memcached_port' );
+		$backend    = $this->clean_param( $request, 'backend' );
+		$redis_host = $this->clean_param( $request, 'redis_host' );
+		$redis_port = $this->clean_param( $request, 'redis_port' );
+		$mc_host    = $this->clean_param( $request, 'memcached_host' );
+		$mc_port    = $this->clean_param( $request, 'memcached_port' );
 		$current    = $this->plugin->get_settings();
+		if ( ! $this->can_manage_server() ) {
+			return new WP_Error( 'rlcc_forbidden', 'Only a network administrator can do this.', [ 'status' => 403 ] );
+		}
 
 		$result = $this->plugin->drop_in->test_object_cache_connection(
 			$backend ?: $current['object_cache_backend'],
@@ -197,7 +217,7 @@ class RLCC_Admin {
 	public function rest_clear_cache( $request ) {
 		// Complete the purge before responding, so the dashboard reports the actual result.
 		$this->plugin->reschedule_cron();
-		$this->plugin->full_clear();
+		$this->plugin->full_clear( true );
 		$report = get_option( 'rlcc_last_clear_report', [] );
 		$divi_result = isset( $report['items']['divi_et_cache']['status'] ) ? $report['items']['divi_et_cache']['status'] : 'not_present';
 		return rest_ensure_response( [
@@ -307,12 +327,12 @@ class RLCC_Admin {
 
 	public function rest_optimize_database( $request ) {
 		$options = [
-			'revisions'           => (bool) $request->get_param( 'revisions' ),
-			'trashed_posts'       => (bool) $request->get_param( 'trashed_posts' ),
-			'spam_comments'       => (bool) $request->get_param( 'spam_comments' ),
-			'trashed_comments'    => (bool) $request->get_param( 'trashed_comments' ),
-			'expired_transients'  => (bool) $request->get_param( 'expired_transients' ),
-			'optimize_tables'     => (bool) $request->get_param( 'optimize_tables' ),
+			'revisions'           => rest_sanitize_boolean( $request->get_param( 'revisions' ) ),
+			'trashed_posts'       => rest_sanitize_boolean( $request->get_param( 'trashed_posts' ) ),
+			'spam_comments'       => rest_sanitize_boolean( $request->get_param( 'spam_comments' ) ),
+			'trashed_comments'    => rest_sanitize_boolean( $request->get_param( 'trashed_comments' ) ),
+			'expired_transients'  => rest_sanitize_boolean( $request->get_param( 'expired_transients' ) ),
+			'optimize_tables'     => rest_sanitize_boolean( $request->get_param( 'optimize_tables' ) ),
 		];
 		if ( ! array_filter( $options ) ) {
 			return new WP_Error( 'rlcc_no_options', 'Select at least one item to optimize.', [ 'status' => 400 ] );
@@ -340,8 +360,9 @@ class RLCC_Admin {
 			return;
 		}
 
-		$css_file = 'assets/css/cn-admin.css';
-		$js_file  = 'assets/js/cn-admin.js';
+		$min      = ( defined( 'SCRIPT_DEBUG' ) && SCRIPT_DEBUG ) ? '' : '.min';
+		$css_file = "assets/css/cn-admin{$min}.css";
+		$js_file  = "assets/js/cn-admin{$min}.js";
 
 		wp_enqueue_style(
 			'cn-admin-style',
@@ -354,11 +375,12 @@ class RLCC_Admin {
 			'cn-admin-script',
 			plugins_url( $js_file, RLCC_PLUGIN_FILE ),
 			[ 'wp-element', 'wp-api-fetch', 'wp-i18n' ],
-			filemtime( plugin_dir_path( RLCC_PLUGIN_FILE ) . $js_file ),
+			RLCC_PLUGIN_VERSION,
 			true
 		);
 
 		wp_localize_script( 'cn-admin-script', 'RLCC_DATA', [
+			'version'          => RLCC_PLUGIN_VERSION,
 			'restUrl'          => esc_url_raw( rest_url() ),
 			'namespace'         => RLCC_Cache_Cleaner::REST_NAMESPACE,
 			'nonce'             => wp_create_nonce( 'wp_rest' ),
@@ -379,7 +401,7 @@ class RLCC_Admin {
 			wp_die( 'Not allowed' );
 		}
 		$this->plugin->reschedule_cron();
-		$this->plugin->full_clear();
+		$this->plugin->full_clear( true );
 		wp_safe_redirect( add_query_arg( 'cleared', '1', wp_get_referer() ) );
 		exit;
 	}

@@ -308,11 +308,16 @@ if ( ! class_exists( 'RLCC_OC_Backend_File' ) ) {
 
 		public function __construct( $dir ) {
 			$this->dir        = rtrim( $dir, '/' );
-			$this->store_path = $this->dir . '/store.cache';
+			$this->store_path = $this->dir . '/store.php';
 			
 			if ( ! is_dir( $this->dir ) ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir, PluginCheck.CodeAnalysis.WriteFile.PluginDirectoryWrite
 				@mkdir( $this->dir, 0755, true );
+			}
+			// Block web access: deny rule for Apache, exit guard in the file itself for every other server.
+			if ( is_dir( $this->dir ) && ! is_file( $this->dir . '/.htaccess' ) ) {
+				@file_put_contents( $this->dir . '/.htaccess', "Require all denied\n" ); // phpcs:ignore
+				@file_put_contents( $this->dir . '/index.php', "<?php\n// Silence is golden.\n" ); // phpcs:ignore
 			}
 		}
 
@@ -330,7 +335,7 @@ if ( ! class_exists( 'RLCC_OC_Backend_File' ) ) {
 			if ( is_file( $this->store_path ) ) {
 				$raw = @file_get_contents( $this->store_path );
 				if ( false !== $raw && '' !== $raw ) {
-					$decoded = @unserialize( $raw ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize
+					$decoded = @unserialize( (string) substr( $raw, strlen( "<?php exit; ?>\n" ) ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize
 					if ( is_array( $decoded ) ) {
 						$this->data = $decoded;
 					}
@@ -372,7 +377,7 @@ if ( ! class_exists( 'RLCC_OC_Backend_File' ) ) {
 				return;
 			}
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, PluginCheck.CodeAnalysis.WriteFile.PluginDirectoryWrite
-			@file_put_contents( $this->store_path, serialize( $this->data ), LOCK_EX );
+			@file_put_contents( $this->store_path, "<?php exit; ?>\n" . serialize( $this->data ), LOCK_EX );
 			$this->dirty = false;
 		}
 

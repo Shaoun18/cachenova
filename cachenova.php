@@ -4,7 +4,7 @@
  * Plugin Name: CacheNova
  * Plugin URI:  https://wordpress.org/plugins/cachenova/
  * Description: Auto clear cache on a schedule or on save. Clear browser, page and object cache, plus database optimization. Works with Divi, Elementor, WooCommerce.
- * Version: 1.1.0
+ * Version: 1.2.0
  * Requires at least: 7.0
  * Requires PHP:      8.0
  * Author:            shaounchandrashill
@@ -17,13 +17,17 @@
 
 if ( ! defined( 'ABSPATH' ) ) exit;
 
-define( 'RLCC_PLUGIN_VERSION', '1.1.0' );
+define( 'RLCC_PLUGIN_VERSION', '1.2.0' );
+define( 'RLCC_TESTED_UP_TO', '7.2' );
 
 define( 'RLCC_PLUGIN_FILE', __FILE__ );
 
 require_once __DIR__ . '/integration/class-rlcc-divi-integration.php';
 require_once __DIR__ . '/includes/core/class-cache-drop-in-manager.php';
 require_once __DIR__ . '/includes/admin/admin.php';
+require_once __DIR__ . '/includes/services/class-version-monitor.php';
+require_once __DIR__ . '/includes/core/interface-rlcc-module.php';
+require_once __DIR__ . '/includes/modules/headless/class-rlcc-headless-module.php';
 
 class RLCC_Cache_Cleaner {
 	const OPTION_KEY = 'rlcc_settings';
@@ -85,7 +89,10 @@ class RLCC_Cache_Cleaner {
 		register_activation_hook( __FILE__, [ $this, 'on_activate' ] );
 		register_deactivation_hook( __FILE__, [ $this, 'on_deactivate' ] );
 
-		$this->check_for_upgrade();
+		add_action( 'init', [ $this, 'check_for_upgrade' ], 1 );
+
+		( new RLCC_Version_Monitor() )->register();
+		$this->load_modules();
 
 		$this->maybe_fix_local_loopback_ssl();
 
@@ -95,17 +102,17 @@ class RLCC_Cache_Cleaner {
 		add_action( self::DB_CRON_HOOK, [ $this, 'run_scheduled_db_optimize' ] );
 		add_action( 'init', [ $this, 'sync_db_cron' ], 30 );
 
-		add_action( 'save_post', [ $this, 'full_clear' ] );
-		add_action( 'deleted_post', [ $this, 'full_clear' ] );
-		add_action( 'trashed_post', [ $this, 'full_clear' ] );
-		add_action( 'untrashed_post', [ $this, 'full_clear' ] );
-		add_action( 'wp_update_nav_menu', [ $this, 'full_clear' ] );
-		add_action( 'update_option_theme_mods_' . get_stylesheet(), [ $this, 'full_clear' ] );
-		add_action( 'et_save_post', [ $this, 'full_clear' ] );
-		add_action( 'customize_save_after', [ $this, 'full_clear' ] );
-		add_action( 'switch_theme', [ $this, 'full_clear' ] );
+		add_action( 'save_post', [ $this, 'queue_full_clear' ] );
+		add_action( 'deleted_post', [ $this, 'queue_full_clear' ] );
+		add_action( 'trashed_post', [ $this, 'queue_full_clear' ] );
+		add_action( 'untrashed_post', [ $this, 'queue_full_clear' ] );
+		add_action( 'wp_update_nav_menu', [ $this, 'queue_full_clear' ] );
+		add_action( 'update_option_theme_mods_' . get_stylesheet(), [ $this, 'queue_full_clear' ] );
+		add_action( 'et_save_post', [ $this, 'queue_full_clear' ] );
+		add_action( 'customize_save_after', [ $this, 'queue_full_clear' ] );
+		add_action( 'switch_theme', [ $this, 'queue_full_clear' ] );
 		add_action( 'upgrader_process_complete', [ $this, 'schedule_deferred_full_clear' ] );
-		add_action( 'et_builder_after_save', [ $this, 'full_clear' ] );
+		add_action( 'et_builder_after_save', [ $this, 'queue_full_clear' ] );
 
 		add_action( self::DEFERRED_HOOK, [ $this, 'full_clear' ] );
 		add_action( 'activated_plugin', [ $this, 'schedule_deferred_full_clear' ] );
@@ -129,7 +136,6 @@ class RLCC_Cache_Cleaner {
 			// Opt-in only: expensive, and can reduce cache performance.
             add_action( 'shutdown', [ $this, 'maybe_purge_divi_after_request' ], PHP_INT_MAX - 1 );
 		}
-		add_action( 'init', [ $this, 'maybe_run_overdue_clear' ] );
 
 		add_action( 'admin_post_rlcc_manual_clear', [ $this->admin, 'manual_clear_fallback' ] );
 		add_action( 'admin_bar_menu', [ $this->admin, 'add_admin_bar_button' ], 100 );
@@ -297,15 +303,11 @@ class RLCC_Cache_Cleaner {
 	}
 
 	private function maybe_fix_local_loopback_ssl() {
-		$host = isset( $_SERVER['HTTP_HOST'] ) ? strtolower( sanitize_text_field( wp_unslash( $_SERVER['HTTP_HOST'] ) ) ) : '';
-		if ( ! $host ) {
-			$home = function_exists( 'home_url' ) ? wp_parse_url( home_url(), PHP_URL_HOST ) : '';
-			$host = $home ? strtolower( $home ) : '';
-		}
+		$host = strtolower( (string) wp_parse_url( home_url(), PHP_URL_HOST ) );
 		if ( ! $host ) {
 			return;
 		}
-		
+
 		$host_without_port = preg_replace( '/:\d+$/', '', $host );
 
 		$is_local_domain = (bool) preg_match( '/\.(local|test|localhost)$/', $host_without_port )
@@ -360,8 +362,13 @@ class RLCC_Cache_Cleaner {
 		if ( RLCC_PLUGIN_VERSION === $installed ) {
 			return; 
 		}
-		if ( false === $installed ) {
+		if ( false === $installed && false === get_option( self::OPTION_KEY ) ) {
 			return;
+		}
+		// 1.1.0 and older kept the file object cache in a web-readable file.
+		$legacy = trailingslashit( WP_CONTENT_DIR ) . 'cache/rlcc-object-cache/store.cache';
+		if ( is_file( $legacy ) ) {
+			wp_delete_file( $legacy );
 		}
 
 		$settings = $this->get_settings();
@@ -380,7 +387,7 @@ class RLCC_Cache_Cleaner {
 			);
 		}
 
-		$this->full_clear();
+		$this->full_clear( true );
 
 		update_option( 'rlcc_installed_version', RLCC_PLUGIN_VERSION );
 	}
@@ -415,6 +422,11 @@ class RLCC_Cache_Cleaner {
 		wp_clear_scheduled_hook( self::DB_CRON_HOOK );
 		
 		$this->drop_in->remove_object_cache_dropin();
+		$object_dir = trailingslashit( WP_CONTENT_DIR ) . 'cache/rlcc-object-cache';
+		if ( is_dir( $object_dir ) ) {
+			$this->recursive_clear_directory( $object_dir );
+			$this->fs()->rmdir( $object_dir );
+		}
 		$this->update_settings_option( array_merge( $this->get_settings(), [ 'object_cache_enabled' => false ] ) );
 		
 		$this->drop_in->remove_advanced_cache_dropin();
@@ -544,34 +556,32 @@ class RLCC_Cache_Cleaner {
 	do_action( 'rlcc_purge_third_party_caches' );
 	}
 
-	public function maybe_run_overdue_clear() {
-		if ( is_admin() || wp_doing_ajax() || wp_doing_cron() || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) ) {
+	/** Load optional modules. A disabled module registers no hooks. */
+	private function load_modules() {
+		foreach ( (array) apply_filters( 'rlcc_modules', [ new RLCC_Headless_Module() ] ) as $module ) {
+			if ( $module instanceof RLCC_Module_Interface && $module->is_enabled() ) {
+				$module->register( $this );
+			}
+		}
+	}
+
+	/** Coalesce the many hooks fired by one save into a single clear, and ignore revisions and autosaves. */
+	public function queue_full_clear( $object_id = null ) {
+		if ( is_int( $object_id ) && in_array( current_action(), [ 'save_post', 'deleted_post' ], true )
+			&& ( wp_is_post_revision( $object_id ) || wp_is_post_autosave( $object_id ) || 'auto-draft' === get_post_status( $object_id ) ) ) {
 			return;
 		}
-		$next = wp_next_scheduled( self::CRON_HOOK );
-		if ( ! $next ) {
-			return;
+		if ( ! has_action( 'shutdown', [ $this, 'full_clear' ] ) ) {
+			add_action( 'shutdown', [ $this, 'full_clear' ], 0 );
 		}
-		$settings = $this->get_settings();
-		$grace    = max( 3600, (int) $settings['interval_minutes'] * 60 );
-		if ( time() < $next + $grace ) {
-			return; 
-		}
-		if ( get_transient( 'rlcc_overdue_clear_lock' ) ) {
-			return;
-		}
-		set_transient( 'rlcc_overdue_clear_lock', 1, 30 );
-		// Do not run expensive cache/database work during a visitor request.
-		// WP-Cron will process the scheduled clear asynchronously.
 	}
 
 	public function light_clear() {
 		$settings = $this->get_settings();
 		$report   = [];
 
-		global $wpdb;
-		$deleted = $wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '\_transient\_timeout\_%' AND option_value < UNIX_TIMESTAMP()" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-		$report['expired_transients'] = [ 'label' => 'Expired transients', 'status' => false !== $deleted ? 'ok' : 'failed' ];
+		delete_expired_transients( true );
+		$report['expired_transients'] = [ 'label' => 'Expired transients', 'status' => 'ok' ];
 
 		$this->purge_divi_cache( $report );
 
@@ -596,18 +606,26 @@ class RLCC_Cache_Cleaner {
 		do_action( 'rlcc_after_cache_clear' );
 	}
 
-	public function full_clear() {
+	/**
+	 * @param bool $flush_all True only for a manual clear or an upgrade: also removes every transient and resets OPcache.
+	 */
+	public function full_clear( $flush_all = false ) {
+		$flush_all = true === $flush_all;
 		$report = [];
 
 		$report['object_cache'] = [ 'label' => 'Object cache', 'status' => wp_cache_flush() ? 'ok' : 'failed' ];
 
-		global $wpdb;
-		$deleted1 = $wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '\_transient\_%'" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-		$deleted2 = $wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '\_transient\_timeout\_%'" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-		$report['transients'] = [ 'label' => 'Transients', 'status' => ( false !== $deleted1 && false !== $deleted2 ) ? 'ok' : 'failed' ];
-
-		if ( function_exists( 'opcache_reset' ) ) {
-			$report['opcache'] = [ 'label' => 'OPcache', 'status' => opcache_reset() ? 'ok' : 'failed' ];
+		if ( $flush_all ) {
+			global $wpdb;
+			$deleted1 = $wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '\\_transient\\_%'" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+			$report['transients'] = [ 'label' => 'Transients', 'status' => false !== $deleted1 ? 'ok' : 'failed' ];
+			wp_cache_flush();
+			if ( function_exists( 'opcache_reset' ) ) {
+				$report['opcache'] = [ 'label' => 'OPcache', 'status' => opcache_reset() ? 'ok' : 'failed' ];
+			}
+		} else {
+			delete_expired_transients( true );
+			$report['transients'] = [ 'label' => 'Expired transients', 'status' => 'ok' ];
 		}
 
 		$this->purge_divi_cache( $report );
@@ -737,18 +755,30 @@ class RLCC_Cache_Cleaner {
 			return;
 		}
 
+		// Never store or serve password-protected posts.
+		if ( is_singular() && ! empty( get_post()->post_password ) ) {
+			return;
+		}
+		$host = isset( $_SERVER['HTTP_HOST'] ) ? strtolower( sanitize_text_field( wp_unslash( $_SERVER['HTTP_HOST'] ) ) ) : '';
+		$home = wp_parse_url( home_url() );
+		$home_host = strtolower( ( $home['host'] ?? '' ) . ( isset( $home['port'] ) ? ':' . $home['port'] : '' ) );
+		if ( $host !== $home_host ) {
+			return; // Unknown Host headers must not create cache files.
+		}
+		$origin = ( is_ssl() ? 'https' : 'http' ) . '|' . $host . '|';
+
 		if ( is_user_logged_in() ) {
 			if ( empty( $settings['cache_private'] ) ) {
 				return;
 			}
 			$scope = self::PRIVATE_CACHE_DIR;
-			$key   = md5( 'u' . get_current_user_id() . '|' . $request_uri );
+			$key   = hash_hmac( 'sha256', 'u' . get_current_user_id() . '|' . $origin . $request_uri, wp_salt( 'auth' ) );
 		} else {
-			if ( empty( $settings['cache_public'] ) ) {
+			if ( empty( $settings['cache_public'] ) || $this->has_personal_cookie() ) {
 				return;
 			}
 			$scope = self::PUBLIC_CACHE_DIR;
-			$key   = md5( $request_uri );
+			$key   = md5( $origin . $request_uri );
 		}
 
 		$dir  = $this->ensure_cache_dir( $scope );
@@ -787,6 +817,16 @@ class RLCC_Cache_Cleaner {
 		$this->rlcc_cache_write_path = $file;
 		ob_start( [ $this, 'write_page_cache_buffer' ] );
 		$this->rlcc_page_cache_buffer_open = true;
+	}
+
+	/** Cookies that make a logged-out visitor's page personal. */
+	private function has_personal_cookie() {
+		foreach ( array_keys( $_COOKIE ) as $name ) {
+			if ( preg_match( '/^(wp-postpass_|comment_author_|woocommerce_items_in_cart|wp_woocommerce_session_)/', (string) $name ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	public function close_page_cache_buffer() {
@@ -860,7 +900,7 @@ class RLCC_Cache_Cleaner {
 			return;
 		}
 		// Never let browsers or proxies store personal, dynamic or private pages.
-		if ( is_user_logged_in() || ( defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE ) ) {
+		if ( is_user_logged_in() || $this->has_personal_cookie() || ( defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE ) ) {
 			return;
 		}
 		if ( is_404() || is_search() || is_preview() || is_customize_preview() || ( is_singular() && post_password_required() ) ) {
